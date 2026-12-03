@@ -102,8 +102,11 @@ export function initP2P(roomId) {
   });
 
   // Si on revient en ligne, on renvoie nos modifs faites hors-ligne
-  window.addEventListener('online', () => pushAllStates());
-
+  // Au retour du réseau, on relance la room après 1,5s pour recréer la connexion WebRTC
+  window.ononline = () => {
+    setTimeout(() => initP2P(currentRoomId), 1500);
+  };
+  
   return {
     roomId: cleanId,
     leave: () => room.leave(),

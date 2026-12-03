@@ -89,10 +89,6 @@ function handleMessage(msg, fromPeerId) {
 }
 
 function setupConnection(conn, seq) {
-  conn.peerConnection?.addEventListener('iceconnectionstatechange', () => {
-    console.log('[P2P ICE]', conn.peerConnection.iceConnectionState);
-  });
-
   conn.on('open', () => {
     if (seq !== sessionSeq) return;
     connections.set(conn.peer, conn);

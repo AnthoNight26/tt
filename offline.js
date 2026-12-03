@@ -1,5 +1,5 @@
 // offline.js — Pré-télécharge le site sur le téléphone pour l'usage hors-ligne
-const CACHE_NAME = 'namib-p2p-cache-v1';
+const CACHE_NAME = 'namib-p2p-cache-v2';
 
 // Mets ici la liste des fichiers du site de tes potes dès que tu as leurs noms
 const ASSETS_TO_DOWNLOAD = [

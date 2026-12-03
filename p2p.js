@@ -106,6 +106,11 @@ function setupConnection(conn, seq) {
     handleMessage(msg, conn.peer);
   });
 
+  // Dans setupConnection(conn, seq) — remplace les 3 premières lignes par :
+  conn.on('iceStateChanged', (state) => {
+    console.log('[P2P ICE]', state);
+  });
+
   const onDrop = () => {
     if (seq !== sessionSeq) return;
     connections.delete(conn.peer);
@@ -124,6 +129,7 @@ function setupConnection(conn, seq) {
   });
 }
 
+// Remplace toute la fonction startPeer par :
 function startPeer(hostId, asHost, seq) {
   const p = asHost ? new Peer(hostId, PEER_CONFIG) : new Peer(undefined, PEER_CONFIG);
   peer = p;
@@ -133,13 +139,15 @@ function startPeer(hostId, asHost, seq) {
     if (seq !== sessionSeq) return;
     console.log(`[P2P] Prêt (${asHost ? 'HÔTE' : 'CLIENT'}) — ID: ${id}`);
     if (!asHost) {
-      const conn = p.connect(hostId, { reliable: true });
+      console.log('[P2P] Connexion vers hôte :', hostId);
+      const conn = p.connect(hostId, { reliable: true, serialization: 'json' });
       setupConnection(conn, seq);
     }
   });
 
   p.on('connection', (conn) => {
     if (seq !== sessionSeq) return;
+    console.log('[P2P] Connexion entrante de :', conn.peer);
     setupConnection(conn, seq);
   });
 
@@ -151,6 +159,7 @@ function startPeer(hostId, asHost, seq) {
       return;
     }
     if (!asHost && err.type === 'peer-unavailable') {
+      console.warn('[P2P] Hôte introuvable :', hostId);
       setTimeout(() => {
         if (seq === sessionSeq) initP2P(currentRoomId);
       }, 2000);

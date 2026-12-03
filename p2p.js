@@ -1,15 +1,24 @@
-// p2p.js — Couche réseau P2P sans serveur (WebRTC via Trystero)
-// Si le réseau bloque MQTT, remplace /mqtt par /nostr sur la ligne ci-dessous
-import { joinRoom, getRelaySockets } from 'https://esm.sh/trystero@0.20.1/nostr';
+// p2p.js — Couche réseau P2P sans serveur (WebRTC via PeerJS)
+import * as PeerMod from 'https://esm.sh/peerjs@1.5.4';
+const Peer = PeerMod.Peer || PeerMod.default;
 
-const APP_ID = 'ndi2018-namib-p2p-v1';
+const PEER_CONFIG = {
+  debug: 1,
+  config: {
+    iceServers: [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+      { urls: 'stun:stun.cloudflare.com:3478' }
+    ]
+  }
+};
 
-let room = null;
+let peer = null;
 let currentRoomId = null;
-let sendStateMsg = null;
-let sendEventMsg = null;
+let isHost = false;
+let sessionSeq = 0;
 
-const peers = new Set();
+const connections = new Map();    // peerId -> DataConnection
 const peerListeners = new Set();
 const eventListeners = new Map(); // type -> Set<fn>
 const stores = new Map();         // key -> { data, updatedAt, listeners: Set<fn> }
@@ -32,58 +41,32 @@ function saveLocal(key, record) {
 }
 
 function notifyPeers() {
-  const list = [...peers];
+  const list = [...connections.keys()];
   peerListeners.forEach((fn) => fn(list));
 }
 
-function pushAllStates(targetPeerId) {
-  if (!sendStateMsg) return;
-  for (const [key, store] of stores.entries()) {
-    if (store.updatedAt > 0) {
-      sendStateMsg({ key, data: store.data, updatedAt: store.updatedAt }, targetPeerId);
+function broadcast(msg, excludePeerId = null) {
+  for (const [id, conn] of connections.entries()) {
+    if (id !== excludePeerId && conn.open) {
+      conn.send(msg);
     }
   }
 }
 
-/**
- * 1. Initialise la connexion P2P dans une room (ex: code mission).
- * Si aucun roomId n'est passé, lit ?room=... dans l'URL ou utilise 'namib-default'.
- */
-export function initP2P(roomId) {
-  const urlRoom = new URLSearchParams(window.location.search).get('room');
-  const cleanId = (roomId || urlRoom || 'namib-default').trim();
-
-  if (room) {
-    room.leave();
-    peers.clear();
+function pushAllStates(conn) {
+  if (!conn || !conn.open) return;
+  for (const [key, store] of stores.entries()) {
+    if (store.updatedAt > 0) {
+      conn.send({ kind: 'state', key, data: store.data, updatedAt: store.updatedAt });
+    }
   }
+}
 
-  currentRoomId = cleanId;
-  room = joinRoom({
-    appId: APP_ID,
-    relayUrls: [
-      'wss://relay.damus.io',
-      'wss://nos.lol',
-      'wss://relay.primal.net',
-      'wss://relay.snort.social'
-    ]
-  }, cleanId);
+function handleMessage(msg, fromPeerId) {
+  if (!msg || typeof msg !== 'object') return;
 
-  // Diagnostic : affiche au bout de 3s quels relais sont réellement ouverts (1 = OPEN)
-  setTimeout(() => {
-    const status = Object.entries(getRelaySockets()).map(([u, ws]) => `${u}: ${ws.readyState}`);
-    console.log('[P2P Relais]', status);
-  }, 3000);
-
-  // Noms d'actions <= 12 caractères (contrainte interne de Trystero)
-  const [sendState, getState] = room.makeAction('state');
-  const [sendEvt, getEvt] = room.makeAction('evt');
-
-  sendStateMsg = sendState;
-  sendEventMsg = sendEvt;
-
-  // Réception d'un état synchronisé (résolution Last-Write-Wins)
-  getState(({ key, data, updatedAt }) => {
+  if (msg.kind === 'state') {
+    const { key, data, updatedAt } = msg;
     let store = stores.get(key);
     if (!store) {
       store = { data, updatedAt: 0, listeners: new Set() };
@@ -95,35 +78,119 @@ export function initP2P(roomId) {
       saveLocal(key, { data, updatedAt });
       store.listeners.forEach((fn) => fn(data, { fromRemote: true }));
     }
+    if (isHost) broadcast(msg, fromPeerId);
+  }
+
+  if (msg.kind === 'evt') {
+    const cbs = eventListeners.get(msg.type);
+    if (cbs) cbs.forEach((fn) => fn(msg.payload, fromPeerId));
+    if (isHost) broadcast(msg, fromPeerId);
+  }
+}
+
+function setupConnection(conn, seq) {
+  conn.peerConnection?.addEventListener('iceconnectionstatechange', () => {
+    console.log('[P2P ICE]', conn.peerConnection.iceConnectionState);
   });
 
-  // Réception d'un événement ponctuel (alerte, chat, ping)
-  getEvt(({ type, payload }, peerId) => {
-    const cbs = eventListeners.get(type);
-    if (cbs) cbs.forEach((fn) => fn(payload, peerId));
-  });
-
-  // Quand un pair arrive, on lui pousse nos données locales
-  room.onPeerJoin((peerId) => {
-    peers.add(peerId);
+  conn.on('open', () => {
+    if (seq !== sessionSeq) return;
+    connections.set(conn.peer, conn);
+    console.log('[P2P] Connecté au pair :', conn.peer);
     notifyPeers();
-    pushAllStates(peerId);
+    pushAllStates(conn);
   });
 
-  room.onPeerLeave((peerId) => {
-    peers.delete(peerId);
+  conn.on('data', (msg) => {
+    if (seq !== sessionSeq) return;
+    handleMessage(msg, conn.peer);
+  });
+
+  const onDrop = () => {
+    if (seq !== sessionSeq) return;
+    connections.delete(conn.peer);
     notifyPeers();
+    if (!isHost && navigator.onLine) {
+      setTimeout(() => {
+        if (seq === sessionSeq) initP2P(currentRoomId);
+      }, 2000);
+    }
+  };
+
+  conn.on('close', onDrop);
+  conn.on('error', (err) => {
+    console.warn('[P2P] Erreur connexion :', err);
+    onDrop();
+  });
+}
+
+function startPeer(hostId, asHost, seq) {
+  const p = asHost ? new Peer(hostId, PEER_CONFIG) : new Peer(undefined, PEER_CONFIG);
+  peer = p;
+  isHost = asHost;
+
+  p.on('open', (id) => {
+    if (seq !== sessionSeq) return;
+    console.log(`[P2P] Prêt (${asHost ? 'HÔTE' : 'CLIENT'}) — ID: ${id}`);
+    if (!asHost) {
+      const conn = p.connect(hostId, { reliable: true });
+      setupConnection(conn, seq);
+    }
   });
 
-  // Si on revient en ligne, on renvoie nos modifs faites hors-ligne
-  // Au retour du réseau, on relance la room après 1,5s pour recréer la connexion WebRTC
+  p.on('connection', (conn) => {
+    if (seq !== sessionSeq) return;
+    setupConnection(conn, seq);
+  });
+
+  p.on('error', (err) => {
+    if (seq !== sessionSeq) return;
+    if (asHost && err.type === 'unavailable-id') {
+      p.destroy();
+      startPeer(hostId, false, seq);
+      return;
+    }
+    if (!asHost && err.type === 'peer-unavailable') {
+      setTimeout(() => {
+        if (seq === sessionSeq) initP2P(currentRoomId);
+      }, 2000);
+      return;
+    }
+    console.warn('[P2P] Erreur PeerJS :', err.type, err);
+  });
+}
+
+export function initP2P(roomId) {
+  const urlRoom = new URLSearchParams(window.location.search).get('room');
+  const cleanId = (roomId || urlRoom || 'namib-default').trim();
+  const safeRoom = cleanId.replace(/[^a-zA-Z0-9_-]/g, '-');
+  const hostId = `ndi2018-namib-${safeRoom}`;
+
+  sessionSeq++;
+  const seq = sessionSeq;
+
+  if (peer) {
+    try { peer.destroy(); } catch {}
+    peer = null;
+  }
+  connections.clear();
+  notifyPeers();
+
+  currentRoomId = cleanId;
+  startPeer(hostId, true, seq);
+
   window.ononline = () => {
     setTimeout(() => initP2P(currentRoomId), 1500);
   };
-  
+
   return {
     roomId: cleanId,
-    leave: () => room.leave(),
+    leave: () => {
+      sessionSeq++;
+      if (peer) peer.destroy();
+      connections.clear();
+      notifyPeers();
+    },
     getShareUrl: () => {
       const url = new URL(window.location.href);
       url.searchParams.set('room', cleanId);
@@ -132,10 +199,6 @@ export function initP2P(roomId) {
   };
 }
 
-/**
- * 2. Crée une donnée partagée en P2P + sauvegardée hors-ligne.
- * Retourne { get(), set(newData) }.
- */
 export function syncState(key, initialValue, onChange) {
   let store = stores.get(key);
   if (!store) {
@@ -160,19 +223,16 @@ export function syncState(key, initialValue, onChange) {
       store.updatedAt = Date.now();
       saveLocal(key, { data: store.data, updatedAt: store.updatedAt });
       store.listeners.forEach((fn) => fn(store.data, { fromRemote: false }));
-      if (sendStateMsg && navigator.onLine) {
-        sendStateMsg({ key, data: store.data, updatedAt: store.updatedAt });
+      if (navigator.onLine) {
+        broadcast({ kind: 'state', key, data: store.data, updatedAt: store.updatedAt });
       }
     }
   };
 }
 
-/**
- * 3. Envoie un événement instantané à tous les pairs (ex: alerte SOS, serpent).
- */
 export function sendEvent(type, payload) {
-  if (sendEventMsg && navigator.onLine) {
-    sendEventMsg({ type, payload });
+  if (navigator.onLine) {
+    broadcast({ kind: 'evt', type, payload });
   }
 }
 
@@ -182,11 +242,8 @@ export function onEvent(type, callback) {
   return () => eventListeners.get(type)?.delete(callback);
 }
 
-/**
- * 4. Suivi du nombre de pairs connectés (pour l'indicateur dans la navbar).
- */
 export function onPeersChange(callback) {
   peerListeners.add(callback);
-  callback([...peers]);
+  callback([...connections.keys()]);
   return () => peerListeners.delete(callback);
 }

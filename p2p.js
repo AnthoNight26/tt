@@ -1,6 +1,6 @@
 // p2p.js — Couche réseau P2P sans serveur (WebRTC via Trystero)
 // Si le réseau bloque MQTT, remplace /mqtt par /nostr sur la ligne ci-dessous
-import { joinRoom } from 'https://esm.sh/trystero@0.20.1/torrent';
+import { joinRoom, getRelaySockets } from 'https://esm.sh/trystero@0.20.1/nostr';
 
 const APP_ID = 'ndi2018-namib-p2p-v1';
 
@@ -59,7 +59,21 @@ export function initP2P(roomId) {
   }
 
   currentRoomId = cleanId;
-  room = joinRoom({ appId: APP_ID }, cleanId);
+  room = joinRoom({
+    appId: APP_ID,
+    relayUrls: [
+      'wss://relay.damus.io',
+      'wss://nos.lol',
+      'wss://relay.primal.net',
+      'wss://relay.snort.social'
+    ]
+  }, cleanId);
+
+  // Diagnostic : affiche au bout de 3s quels relais sont réellement ouverts (1 = OPEN)
+  setTimeout(() => {
+    const status = Object.entries(getRelaySockets()).map(([u, ws]) => `${u}: ${ws.readyState}`);
+    console.log('[P2P Relais]', status);
+  }, 3000);
 
   // Noms d'actions <= 12 caractères (contrainte interne de Trystero)
   const [sendState, getState] = room.makeAction('state');

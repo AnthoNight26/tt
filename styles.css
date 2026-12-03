@@ -1,0 +1,15 @@
+body {
+	font-family: 'Gill Sans', 'Gill Sans MT', Calibri, 'Trebuchet MS', sans-serif;
+}
+
+.erreur {
+	border: 1px red solid;
+	background-color: #ffa0a0;
+	color: red;
+}
+
+.validation {
+	border: 1px green solid;
+	background-color: #a0ffa0;
+	color: green;
+}

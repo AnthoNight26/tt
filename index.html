@@ -1,0 +1,19 @@
+<!-- ... le contenu HTML de la page ... -->
+
+  <!-- 1. Service Worker (mode hors-ligne) -->
+  <script>
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./sw.js');
+    }
+  </script>
+
+  <!-- 2. Lancement du P2P + barre en bas à droite -->
+  <script type="module">
+    import { initP2P } from './p2p.js';
+    import { mountP2PWidget } from './p2p-widget.js';
+
+    const session = initP2P();
+    mountP2PWidget(session);
+  </script>
+</body>
+</html>

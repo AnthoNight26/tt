@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Test P2P</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #111; color: #eee; padding: 1.5rem; max-width: 650px; margin: auto; }
+    .box { background: #1c1c1c; border: 1px solid #333; border-radius: 8px; padding: 1rem; margin-bottom: 1rem; }
+    button, input { padding: .5rem .8rem; border-radius: 6px; border: 1px solid #444; background: #222; color: #fff; }
+    button { cursor: pointer; background: #f59e0b; color: #111; font-weight: bold; border: none; }
+    #logs { font-family: monospace; font-size: .85rem; max-height: 200px; overflow-y: auto; white-space: pre-wrap; color: #9ca3af; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <strong>Room :</strong> <span id="roomName"></span> —
+    <strong>Pairs connectés :</strong> <span id="peerCount">0</span>
+    <button id="copyBtn" style="margin-left: .5rem;">Copier lien</button>
+  </div>
+
+  <div class="box">
+    <h3>1. Test d'état synchronisé (syncState)</h3>
+    <input id="noteInput" type="text" placeholder="Tape un texte ici..." style="width: 70%;" />
+    <button id="sendNoteBtn">Synchroniser</button>
+    <p>Valeur actuelle : <strong id="noteValue">(vide)</strong></p>
+  </div>
+
+  <div class="box">
+    <h3>2. Test d'événement instantané (sendEvent)</h3>
+    <button id="alertBtn">Envoyer une alerte SOS aux autres pairs</button>
+  </div>
+
+  <div class="box">
+    <h3>Logs</h3>
+    <div id="logs"></div>
+  </div>
+
+  <script type="module">
+    import { initP2P, syncState, sendEvent, onEvent, onPeersChange } from './p2p.js';
+
+    const logs = document.getElementById('logs');
+    const log = (msg) => {
+      logs.textContent = `[${new Date().toLocaleTimeString()}] ${msg}\n` + logs.textContent;
+    };
+
+    // 1. Démarrage P2P
+    const session = initP2P();
+    document.getElementById('roomName').textContent = session.roomId;
+    log(`Connecté à la room "${session.roomId}"`);
+
+    document.getElementById('copyBtn').onclick = () => {
+      navigator.clipboard.writeText(session.getShareUrl());
+      log('Lien de la room copié dans le presse-papiers');
+    };
+
+    // 2. Suivi des pairs
+    onPeersChange((peers) => {
+      document.getElementById('peerCount').textContent = peers.length;
+      log(`Pairs actifs : ${peers.length}`);
+    });
+
+    // 3. Test d'état partagé
+    const noteStore = syncState('note_test', 'Rien encore', (val, meta) => {
+      document.getElementById('noteValue').textContent = val;
+      log(`État mis à jour (${meta.fromRemote ? 'reçu en P2P' : 'local'}) : "${val}"`);
+    });
+
+    document.getElementById('sendNoteBtn').onclick = () => {
+      const val = document.getElementById('noteInput').value.trim();
+      if (val) noteStore.set(val);
+    };
+
+    // 4. Test d'événement ponctuel
+    onEvent('sos', (payload, peerId) => {
+      log(`ALERTE reçue de ${peerId.slice(0, 6)} : ${payload.msg}`);
+    });
+
+    document.getElementById('alertBtn').onclick = () => {
+      const payload = { msg: 'Alerte test déclenchée !' };
+      sendEvent('sos', payload);
+      log(`ALERTE envoyée : ${payload.msg}`);
+    };
+  </script>
+</body>
+</html>

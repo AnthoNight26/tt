@@ -183,6 +183,10 @@ export function initP2P(roomId) {
     setTimeout(() => initP2P(currentRoomId), 1500);
   };
 
+  window.onbeforeunload = () => {
+    try { peer?.destroy(); } catch {}
+  };
+
   return {
     roomId: cleanId,
     leave: () => {

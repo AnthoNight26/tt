@@ -1,6 +1,6 @@
 // p2p.js — Couche réseau P2P sans serveur (WebRTC via Trystero)
 // Si le réseau bloque MQTT, remplace /mqtt par /nostr sur la ligne ci-dessous
-import { joinRoom } from 'https://esm.sh/trystero@0.20.1/mqtt';
+import { joinRoom } from 'https://esm.sh/trystero@0.20.1/nostr';
 
 const APP_ID = 'ndi2018-namib-p2p-v1';
 

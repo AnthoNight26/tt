@@ -7,7 +7,7 @@ self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
-  if (url.origin !== self.location.origin) return; // ne pas cacher les brokers externes
+  if (url.origin !== self.location.origin && url.hostname !== 'esm.sh') return;
 
   event.respondWith(
     fetch(event.request)
@@ -16,6 +16,6 @@ self.addEventListener('fetch', (event) => {
         caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
         return res;
       })
-      .catch(() => caches.match(event.request))
+    .catch(() => caches.match(event.request).then((r) => r || caches.match(event.request, { ignoreSearch: true })))
   );
 });

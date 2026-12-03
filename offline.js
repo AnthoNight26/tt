@@ -5,10 +5,10 @@ const CACHE_NAME = 'namib-p2p-cache-v1';
 const ASSETS_TO_DOWNLOAD = [
   './',
   './index.html',
+  './debug-p2p.html',
   './p2p.js',
   './p2p-widget.js',
-  './manifest.json'
-  // Ajoute ici leurs fichiers : './style.css', './map.html', './img/namib.png', etc.
+  './offline.js'
 ];
 
 export async function downloadForOffline(extraUrls = []) {

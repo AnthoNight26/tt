@@ -1,13 +1,20 @@
-<!-- ... le contenu HTML de la page ... -->
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Test Namib P2P</title>
+</head>
+<body>
+  <h1>Site Namib — Test P2P & Hors-ligne</h1>
+  <p>Si tu vois ce texte en mode hors-ligne avec la barre en bas à droite, c'est gagné.</p>
 
-  <!-- 1. Service Worker (mode hors-ligne) -->
   <script>
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('./sw.js');
     }
   </script>
 
-  <!-- 2. Lancement du P2P + barre en bas à droite -->
   <script type="module">
     import { initP2P } from './p2p.js';
     import { mountP2PWidget } from './p2p-widget.js';

@@ -54,9 +54,15 @@ function getPeerList() {
     : [...connections.keys()];
 }
 
+let lastNotifiedKey = null;
+
 function notifyPeers() {
   const list = getPeerList();
-  peerListeners.forEach((fn) => fn(list));
+  const key = list.join(',');
+  if (key !== lastNotifiedKey) {
+    lastNotifiedKey = key;
+    peerListeners.forEach((fn) => fn(list));
+  }
   if (isHost && peer?.id) {
     broadcast({ kind: 'peers', peers: [peer.id, ...connections.keys()] });
   }
@@ -171,7 +177,7 @@ function setupConnection(conn, seq) {
     if (existed) notifyPeers();
 
     if (!isHost && navigator.onLine) {
-      scheduleReconnect(seq, 2000);
+      scheduleReconnect(seq, 600);
     }
   };
 
@@ -223,8 +229,13 @@ function startPeer(hostId, asHost, seq) {
   });
 
   p.on('disconnected', () => {
-    if (seq !== sessionSeq || !navigator.onLine) return;
-    scheduleReconnect(seq, 3000);
+    if (seq !== sessionSeq || !navigator.onLine || p.destroyed) return;
+    // Reconnecte uniquement à la signalisation SANS couper les pairs déjà connectés
+    setTimeout(() => {
+      if (seq === sessionSeq && navigator.onLine && !p.destroyed && p.disconnected) {
+        try { p.reconnect(); } catch {}
+      }
+    }, 2000);
   });
 
   p.on('error', (err) => {
@@ -234,7 +245,9 @@ function startPeer(hostId, asHost, seq) {
       startPeer(hostId, false, seq);
       return;
     }
-    scheduleReconnect(seq, 3000);
+    // Si on a déjà des pairs P2P actifs, on ne coupe rien
+    if (connections.size > 0) return;
+    scheduleReconnect(seq, 2000);
   });
 }
 
@@ -277,8 +290,10 @@ export function initP2P(roomId) {
 
   document.onvisibilitychange = () => {
     if (!document.hidden && navigator.onLine && currentRoomId) {
-      if (!peer || peer.destroyed || peer.disconnected || (!isHost && connections.size === 0)) {
-        scheduleReconnect(sessionSeq, 1000);
+      if (!peer || peer.destroyed || (!isHost && connections.size === 0)) {
+        scheduleReconnect(sessionSeq, 500);
+      } else if (peer.disconnected) {
+        try { peer.reconnect(); } catch {}
       }
     }
   };

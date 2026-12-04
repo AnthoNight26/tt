@@ -1,5 +1,5 @@
 // sw.js — Cache automatique (Network-First : toujours à jour en ligne, fonctionne hors-ligne)
-const CACHE_NAME = 'namib-p2p-cache-v4';
+const CACHE_NAME = 'namib-p2p-cache-v6';
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => {
@@ -19,6 +19,7 @@ self.addEventListener('fetch', (event) => {
     fetch(event.request)
       .then((res) => {
         const clone = res.clone();
+        if (url.origin !== self.location.origin && url.hostname !== 'esm.sh' && url.hostname !== 'unpkg.com') return;
         caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
         return res;
       })

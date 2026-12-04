@@ -1,0 +1,5 @@
+Menu Carte: affiche la carte avec la possibilité d'afficher une barre latérale avec des informations
+complémentaires sur l'environnement. Possibilité d'appuyer sur une info pour ouvrir un onglet guide. dans la
+barre dans l'en-tête est affiché la température du sol. Si la température est trop élevée, cela envoie une
+notification a l'utilisateur qu'il encourt un risque. !¡ un onglet qui montre tous les dangers possibles
+dans la zone (chaleur, humidité, hygrométrie, vitesse du vent, exposition au soleil...).¡!

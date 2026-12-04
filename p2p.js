@@ -3,7 +3,7 @@ import * as PeerMod from 'https://esm.sh/peerjs@1.5.4';
 const Peer = PeerMod.Peer || PeerMod.default;
 
 const PEER_CONFIG = {
-  debug: 1,
+  debug: 0,
   config: {
     iceServers: [
       { urls: 'stun:stun.l.google.com:19302' },

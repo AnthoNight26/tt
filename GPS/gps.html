@@ -1,242 +1,483 @@
 <!DOCTYPE html>
-<html lang="en">
-
+<html lang="fr">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Document</title>
-    <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@^6.20.0/dist/maplibre-gl.css" />
-    <link href="https://unpkg.com/@maptoolkit/maplibre-style-control@^1.1.0/dist/maplibre-style-control.css"
-        rel="stylesheet" />
-    <style>
-        .mapContainer {
-            width: 100vw;
-            height: 100vh;
-        }
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mission Namib — Carte P2P & Hors-ligne</title>
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@^6.20.0/dist/maplibre-gl.css" />
+  <link rel="stylesheet" href="https://unpkg.com/@maptoolkit/maplibre-style-control@^1.1.0/dist/maplibre-style-control.css" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body { overflow: hidden; background: #0b0f14; color: #f1f5f9; }
+    .mapContainer { width: 100vw; height: 100vh; }
+    #map { width: 100%; height: 100%; }
 
-        #map {
-            width: 100%;
-            height: 100%;
-        }
-    </style>
-</head>
-
-<body>
-
-    <div class="mapContainer">
-        <div id="map"></div>
-    </div>
-
-    <div id="namib-hud" style="position:fixed; top:12px; left:12px; z-index:9999; display:flex; flex-direction:column; gap:6px; font:13px system-ui,sans-serif;">
-        <div style="display:flex; gap:6px; flex-wrap:wrap;">
-            <button id="btnDanger" style="padding:8px 12px; border:none; border-radius:8px; background:#f59e0b; color:#111; font-weight:700; cursor:pointer;">⚠️ Poser un danger</button>
-            <button id="btnSos" style="padding:8px 12px; border:none; border-radius:8px; background:#ef4444; color:#fff; font-weight:700; cursor:pointer;">🚨 Alerte SOS</button>
-        </div>
-        <div id="alertBanner" style="display:none; padding:8px 12px; border-radius:8px; background:#7f1d1d; color:#fff; border:1px solid #ef4444; max-width:300px;"></div>
-    </div>
-
-    <script type="importmap">
-    {
-        "imports": {
-        "maplibre-gl": "https://unpkg.com/maplibre-gl@^6.0.0/dist/maplibre-gl.mjs"
-        }
+    /* Barre d'en-tête */
+    .topbar {
+      position: fixed; top: 10px; left: 10px; right: 70px; z-index: 1000;
+      display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+      pointer-events: none;
     }
-    </script>
-    <script type="module">
-        import { initP2P, syncState, sendEvent, onEvent, onPeersChange } from '../p2p/p2p.js';
-        import { mountP2PWidget } from '../p2p/p2p-widget.js';
-        import * as maplibregl from 'https://unpkg.com/maplibre-gl@^6.20.0/dist/maplibre-gl.mjs';
-        import { StyleControl } from "https://unpkg.com/@maptoolkit/maplibre-style-control@^1.1.0/dist/maplibre-style-control.js";
+    .topbar > * { pointer-events: auto; }
 
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      background: rgba(15, 23, 42, 0.92); color: #f8fafc;
+      border: 1px solid #334155; border-radius: 10px; padding: 7px 11px;
+      font-size: 13px; box-shadow: 0 4px 14px rgba(0,0,0,.4);
+    }
+    .pill.hot { background: rgba(127, 29, 29, 0.95); border-color: #ef4444; }
 
-        const map = new maplibregl.Map({
-            container: 'map',
-            style: 'https://tiles.openfreemap.org/styles/liberty',
-            center: [0, 20],
-            zoom: 2
-        });
-        map.addControl(new StyleControl({
-            styles: [
-                {
-                    id: 'satellite',
-                    value: {
-                        "version": 8,
-                        "sources": {
-                            "satellite": {
-                                "type": "raster",
-                                "tiles": [
-                                    "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/g/{z}/{y}/{x}.jpg"
-                                ],
-                                "tileSize": 256
-                            }
-                        },
-                        "layers": [{
-                            "id": "satellite",
-                            "type": "raster",
-                            "source": "satellite"
-                        }]
-                    },
-                    image: 'https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTmGSNm54OnD0UzMUyd5Iwe74a-CcxK7X3WXzOMes8LXQ&s=10'
-                },
-            ],
-            active:'satellite'
-        }));
+    .btn {
+      border: 1px solid #334155; border-radius: 10px; padding: 8px 11px;
+      font-size: 13px; font-weight: 700; cursor: pointer;
+      background: #1e293b; color: #f8fafc; box-shadow: 0 4px 14px rgba(0,0,0,.35);
+    }
+    .btn-warn { background: #f59e0b; color: #111; border-color: #f59e0b; }
+    .btn-sos { background: #ef4444; color: #fff; border-color: #ef4444; }
+    .btn-save { background: #1d4ed8; color: #fff; border-color: #3b82f6; }
+    .btn-mini {
+      background: #334155; color: #fff; border: none; border-radius: 6px;
+      width: 22px; height: 22px; cursor: pointer; font-weight: 700;
+    }
 
-        //Afficher couches d'altitudes
-        map.on('load', () => {
-            map.addSource('contours', {
-                type: 'vector',
-                url:
-                    'https://api.maptiler.com/tiles/contours/tiles.json?key=get_your_own_OpIi9ZULNHzrESv6T2vL'
-            });
-            map.addLayer({
-                'id': 'contour-lines',
-                'type': 'line',
-                'source': 'contours',
-                'source-layer': 'contour',
-                'layout': {
-                    'line-join': 'round',
-                    'line-cap': 'round'
-                },
-                'paint': {
-                    'line-color': '#ff69b4',
-                    'line-width': 1
-                }
-            });
+    /* Bandeau d'alerte */
+    #alertBanner {
+      position: fixed; top: 60px; left: 50%; transform: translateX(-50%);
+      z-index: 1100; display: none; max-width: 90vw;
+      background: #991b1b; color: #fff; border: 2px solid #fca5a5;
+      border-radius: 10px; padding: 10px 16px; font-size: 14px; font-weight: 700;
+      box-shadow: 0 8px 24px rgba(0,0,0,.5);
+    }
 
-            map.addLayer({
-                'id': 'contour-labels',
-                'type': 'symbol',
-                'source': 'contours',
-                'source-layer': 'contour',
-                "layout": {
-                    "text-field": "{height}",
-                    "symbol-placement": "line",
-                    "text-font": ["Noto Sans Regular"],
-                },
-                'paint': {
-                    'text-color': '#ff69b4',
-                }
-            });
+    /* Barre latérale Environnement & Guides */
+    .sidebar {
+      position: fixed; top: 58px; left: 10px; z-index: 1000;
+      width: 300px; max-width: calc(100vw - 20px); max-height: calc(100vh - 135px);
+      overflow-y: auto; display: none;
+      background: rgba(15, 23, 42, 0.96); border: 1px solid #334155;
+      border-radius: 12px; padding: 12px; box-shadow: 0 10px 28px rgba(0,0,0,.55);
+    }
+    .sidebar.open { display: block; }
+    .tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+    .tab {
+      flex: 1; padding: 6px; border-radius: 8px; border: 1px solid #334155;
+      background: #0f172a; color: #94a3b8; cursor: pointer; font-weight: 700; font-size: 12px;
+    }
+    .tab.active { background: #f59e0b; color: #111; border-color: #f59e0b; }
 
-        });
+    .env-card {
+      background: #1e293b; border: 1px solid #334155; border-radius: 8px;
+      padding: 8px 10px; margin-bottom: 8px; cursor: pointer;
+    }
+    .env-card:hover { border-color: #f59e0b; }
+    .env-card strong { display: block; font-size: 13px; margin-bottom: 2px; }
+    .env-card span { font-size: 12px; color: #cbd5e1; }
 
-        const userMarker = new maplibregl.Marker();
+    .guide-box {
+      background: #0f172a; border-left: 3px solid #f59e0b;
+      border-radius: 6px; padding: 10px; margin-top: 8px; font-size: 12px; line-height: 1.45;
+    }
+    .danger-item {
+      display: flex; justify-content: space-between; align-items: center; gap: 6px;
+      background: #1e293b; border: 1px solid #334155; border-radius: 8px;
+      padding: 7px 9px; margin-bottom: 6px; font-size: 12px; cursor: pointer;
+    }
+    .danger-item button {
+      background: #7f1d1d; color: #fff; border: none; border-radius: 6px;
+      padding: 3px 7px; cursor: pointer; font-size: 11px;
+    }
+  </style>
+</head>
+<body>
+  <div class="mapContainer"><div id="map"></div></div>
 
-        /**
-         * @param {GeolocationPosition} position
-         */
-        function refreshPosition(position) {
-            userMarker.setLngLat([position.coords.longitude, position.coords.latitude]).addTo(map)
-            map.flyTo({ center: [position.coords.longitude, position.coords.latitude], zoom: 9 });
+  <!-- En-tête : Température du sol + Actions P2P & Hors-ligne -->
+  <div class="topbar">
+    <div id="tempPill" class="pill">
+      <span>🌡️ Sol : <strong id="tempVal">42</strong>°C</span>
+      <button id="tempMinus" class="btn-mini" title="Baisser (test)">-</button>
+      <button id="tempPlus" class="btn-mini" title="Monter (test)">+</button>
+    </div>
+    <button id="btnSidebar" class="btn">📊 Infos & Dangers</button>
+    <button id="btnDanger" class="btn btn-warn">⚠️ Poser danger</button>
+    <button id="btnSos" class="btn btn-sos">🚨 SOS</button>
+    <button id="btnSaveZone" class="btn btn-save">🗺️ Sauver zone</button>
+  </div>
+
+  <div id="alertBanner"></div>
+
+  <!-- Barre latérale repliable -->
+  <aside id="sidebar" class="sidebar">
+    <div class="tabs">
+      <button class="tab active" data-tab="env">Environnement</button>
+      <button class="tab" data-tab="dangers">Dangers P2P (<span id="dangerCount">0</span>)</button>
+      <button class="tab" data-tab="guide">Guide</button>
+    </div>
+
+    <div id="tab-env">
+      <div class="env-card" data-guide="chaleur">
+        <strong>🔥 Chaleur & Température du sol</strong>
+        <span>Sol : <b id="sideTemp">42</b>°C — Risque brûlure / coup de chaleur</span>
+      </div>
+      <div class="env-card" data-guide="humidite">
+        <strong>💧 Humidité / Hygrométrie</strong>
+        <span>14 % — Déshydratation rapide sans transpiration visible</span>
+      </div>
+      <div class="env-card" data-guide="vent">
+        <strong>💨 Vent & Tempête de sable</strong>
+        <span>38 km/h (SO) — Visibilité réduite sur les dunes</span>
+      </div>
+      <div class="env-card" data-guide="soleil">
+        <strong>☀️ Exposition solaire (UV 11)</strong>
+        <span>Indice extrême — Protection obligatoire 10h–16h</span>
+      </div>
+      <div class="env-card" data-guide="faune">
+        <strong>🐍 Faune dangereuse (Serpents / Scorpions)</strong>
+        <span>Actifs à l'ombre des rochers et au crépuscule</span>
+      </div>
+      <p style="font-size:11px; color:#94a3b8;">Clique sur une carte pour ouvrir le guide de survie associé.</p>
+    </div>
+
+    <div id="tab-dangers" style="display:none;">
+      <div id="dangerList"></div>
+    </div>
+
+    <div id="tab-guide" style="display:none;">
+      <div id="guideContent" class="guide-box">
+        Sélectionne un indicateur dans l'onglet <b>Environnement</b> pour consulter la conduite à tenir hors-ligne.
+      </div>
+    </div>
+  </aside>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "maplibre-gl": "https://unpkg.com/maplibre-gl@^6.0.0/dist/maplibre-gl.mjs"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as maplibregl from 'https://unpkg.com/maplibre-gl@^6.20.0/dist/maplibre-gl.mjs';
+    import { StyleControl } from 'https://unpkg.com/@maptoolkit/maplibre-style-control@^1.1.0/dist/maplibre-style-control.js';
+    import { initP2P, syncState, sendEvent, onEvent, onPeersChange } from '../p2p/p2p.js';
+    import { mountP2PWidget } from '../p2p/p2p-widget.js';
+
+    const TILE_CACHE = 'namib-tiles-cache-v1';
+    const SATELLITE_TEMPLATE = 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/g/{z}/{y}/{x}.jpg';
+
+    const SATELLITE_STYLE = {
+      version: 8,
+      sources: {
+        satellite: {
+          type: 'raster',
+          tiles: [SATELLITE_TEMPLATE],
+          tileSize: 256,
+          maxzoom: 13
         }
+      },
+      layers: [{ id: 'satellite', type: 'raster', source: 'satellite' }]
+    };
 
-        // --- Intégration P2P & Hors-ligne ---
-        if ('serviceWorker' in navigator) {
-            navigator.serviceWorker.register('../sw.js');
+    // --- 1. Initialisation de la carte (Satellite local par défaut -> boot 100% hors-ligne) ---
+    const map = new maplibregl.Map({
+      container: 'map',
+      style: SATELLITE_STYLE,
+      center: [15.28, -24.72], // Désert du Namib par défaut si GPS indisponible
+      zoom: 7
+    });
+
+    map.addControl(new StyleControl({
+      styles: [
+        {
+          id: 'satellite',
+          value: SATELLITE_STYLE,
+          image: 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/g/3/4/4.jpg'
+        },
+        {
+          id: 'plan',
+          value: 'https://tiles.openfreemap.org/styles/liberty',
+          image: 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/g/2/2/2.jpg'
         }
+      ],
+      active: 'satellite'
+    }));
 
-        const session = initP2P();
-        mountP2PWidget(session);
+    // --- 2. Service Worker + P2P ---
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('../sw.js');
+    }
 
-        const myId = crypto.randomUUID().slice(0, 6);
-        const myName = localStorage.getItem('namib_user') || `Explorateur-${myId.slice(0, 3)}`;
-        const peerMarkers = new Map();
-        let dangerMarkers = [];
-        let myPos = null;
-        let placingDanger = false;
+    const session = initP2P();
+    mountP2PWidget(session);
 
-        // 1. Ma position GPS + diffusion en direct aux autres pairs
-        function broadcastMyPos() {
-            if (!myPos) return;
-            sendEvent('pos', { id: myId, name: myName, lng: myPos[0], lat: myPos[1] });
+    const myId = localStorage.getItem('namib_device_id') || crypto.randomUUID().slice(0, 8);
+    localStorage.setItem('namib_device_id', myId);
+    const myName = localStorage.getItem('namib_user') || `Explorateur-${myId.slice(0, 3)}`;
+
+    const userMarker = new maplibregl.Marker({ color: '#3b82f6' });
+    const peerMarkers = new Map(); // id -> { marker, lastSeen }
+    let dangerMarkers = [];
+    let myPos = null;
+    let firstFix = true;
+    let placingDanger = false;
+
+    // --- 3. Bandeau d'alerte ---
+    const alertBanner = document.getElementById('alertBanner');
+    let bannerTimer = null;
+    function showBanner(text, ms = 7000) {
+      alertBanner.textContent = text;
+      alertBanner.style.display = 'block';
+      clearTimeout(bannerTimer);
+      bannerTimer = setTimeout(() => (alertBanner.style.display = 'none'), ms);
+    }
+
+    // --- 4. Positions GPS en P2P ---
+    function broadcastMyPos() {
+      if (!myPos) return;
+      sendEvent('pos', { id: myId, name: myName, lng: myPos[0], lat: myPos[1] });
+    }
+
+    function applyMyPos(position) {
+      myPos = [position.coords.longitude, position.coords.latitude];
+      userMarker
+        .setLngLat(myPos)
+        .setPopup(new maplibregl.Popup().setText(`📍 Moi (${myName})`))
+        .addTo(map);
+      if (firstFix) {
+        firstFix = false;
+        map.flyTo({ center: myPos, zoom: 11 });
+      }
+      broadcastMyPos();
+    }
+
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(applyMyPos, () => {}, { enableHighAccuracy: true });
+      navigator.geolocation.watchPosition(applyMyPos, () => {}, { enableHighAccuracy: true });
+    }
+
+    onPeersChange((peers) => {
+      if (peers.length === 0) {
+        peerMarkers.forEach(({ marker }) => marker.remove());
+        peerMarkers.clear();
+      } else {
+        broadcastMyPos();
+      }
+    });
+
+    setInterval(() => {
+      broadcastMyPos();
+      const now = Date.now();
+      for (const [id, entry] of peerMarkers.entries()) {
+        if (now - entry.lastSeen > 20000) {
+          entry.marker.remove();
+          peerMarkers.delete(id);
         }
+      }
+    }, 5000);
 
-        function updatePosition(position) {
-            myPos = [position.coords.longitude, position.coords.latitude];
-            refreshPosition(position);
-            broadcastMyPos();
-        }
+    onEvent('pos', ({ id, name, lng, lat }) => {
+      if (!id || id === myId) return;
+      let entry = peerMarkers.get(id);
+      if (!entry) {
+        const marker = new maplibregl.Marker({ color: '#22c55e' })
+          .setPopup(new maplibregl.Popup().setText(`🧭 ${name}`))
+          .setLngLat([lng, lat])
+          .addTo(map);
+        peerMarkers.set(id, { marker, lastSeen: Date.now() });
+      } else {
+        entry.marker.setLngLat([lng, lat]);
+        entry.lastSeen = Date.now();
+      }
+    });
 
-        if (navigator.geolocation) {
-            navigator.geolocation.getCurrentPosition(updatePosition, () => {}, { enableHighAccuracy: true });
-            navigator.geolocation.watchPosition((pos) => {
-                myPos = [pos.coords.longitude, pos.coords.latitude];
-                userMarker.setLngLat(myPos).addTo(map);
-                broadcastMyPos();
-            }, () => {}, { enableHighAccuracy: true });
-        }
+    // --- 5. Dangers partagés en P2P + persistants hors-ligne ---
+    const dangerListEl = document.getElementById('dangerList');
+    const dangerCountEl = document.getElementById('dangerCount');
 
-        // Quand un nouveau pair arrive, on lui renvoie notre position
-        onPeersChange(() => broadcastMyPos());
+    function removeDanger(id) {
+      const next = (dangersStore.get() || []).filter((d) => d.id !== id);
+      dangersStore.set(next);
+    }
 
-        onEvent('pos', ({ id, name, lng, lat }) => {
-            if (id === myId) return;
-            let marker = peerMarkers.get(id);
-            if (!marker) {
-                marker = new maplibregl.Marker({ color: '#22c55e' })
-                    .setPopup(new maplibregl.Popup().setText(`🧭 ${name}`))
-                    .setLngLat([lng, lat])
-                    .addTo(map);
-                peerMarkers.set(id, marker);
-            } else {
-                marker.setLngLat([lng, lat]);
+    function renderDangers(list) {
+      const items = Array.isArray(list) ? list : [];
+      dangerMarkers.forEach((m) => m.remove());
+      dangerMarkers = [];
+      dangerCountEl.textContent = items.length;
+      dangerListEl.innerHTML = '';
+
+      if (items.length === 0) {
+        dangerListEl.innerHTML = '<p style="font-size:12px;color:#94a3b8;">Aucun danger signalé sur la carte.</p>';
+        return;
+      }
+
+      items.forEach((d) => {
+        const popEl = document.createElement('div');
+        popEl.style.color = '#111';
+        popEl.innerHTML = `<strong>⚠️ ${d.label}</strong><br><small>Par ${d.author}</small><br>`;
+        const delBtn = document.createElement('button');
+        delBtn.textContent = 'Supprimer';
+        delBtn.style.cssText = 'margin-top:6px;padding:3px 8px;border:none;border-radius:4px;background:#ef4444;color:#fff;cursor:pointer;font-size:11px;';
+        delBtn.onclick = () => removeDanger(d.id);
+        popEl.appendChild(delBtn);
+
+        const marker = new maplibregl.Marker({ color: '#ef4444' })
+          .setLngLat([d.lng, d.lat])
+          .setPopup(new maplibregl.Popup().setDOMContent(popEl))
+          .addTo(map);
+        dangerMarkers.push(marker);
+
+        const row = document.createElement('div');
+        row.className = 'danger-item';
+        row.innerHTML = `<span>⚠️ <b>${d.label}</b><br><small style="color:#94a3b8">${d.author}</small></span>`;
+        row.onclick = () => map.flyTo({ center: [d.lng, d.lat], zoom: Math.max(map.getZoom(), 11) });
+        const rowDel = document.createElement('button');
+        rowDel.textContent = '✕';
+        rowDel.onclick = (e) => { e.stopPropagation(); removeDanger(d.id); };
+        row.appendChild(rowDel);
+        dangerListEl.appendChild(row);
+      });
+    }
+
+    const dangersStore = syncState('map_dangers', [], renderDangers);
+
+    const btnDanger = document.getElementById('btnDanger');
+    btnDanger.onclick = () => {
+      placingDanger = !placingDanger;
+      btnDanger.textContent = placingDanger ? '👆 Clique sur la carte...' : '⚠️ Poser danger';
+      map.getCanvas().style.cursor = placingDanger ? 'crosshair' : '';
+    };
+
+    map.on('click', (e) => {
+      if (!placingDanger) return;
+      placingDanger = false;
+      btnDanger.textContent = '⚠️ Poser danger';
+      map.getCanvas().style.cursor = '';
+
+      const label = prompt('Type de danger (ex: Serpent, Température critique, Tempête, Zone instable) :', 'Danger zone');
+      if (!label) return;
+
+      const current = dangersStore.get() || [];
+      dangersStore.set([
+        ...current,
+        { id: `${Date.now()}-${myId}`, lng: e.lngLat.lng, lat: e.lngLat.lat, label: label.trim(), author: myName }
+      ]);
+    });
+
+    // --- 6. Alertes SOS P2P ---
+    onEvent('alerte', ({ author, msg }) => showBanner(`🚨 ${author} : ${msg}`, 9000));
+
+    document.getElementById('btnSos').onclick = () => {
+      const c = myPos || [map.getCenter().lng, map.getCenter().lat];
+      const msg = `SOS à (${c[1].toFixed(4)}, ${c[0].toFixed(4)})`;
+      sendEvent('alerte', { author: myName, msg });
+      showBanner(`🚨 Alerte envoyée : ${msg}`);
+    };
+
+    // --- 7. Carte hors-ligne : pré-téléchargement des tuiles de la zone affichée ---
+    const lng2tile = (lng, z) => Math.floor(((lng + 180) / 360) * Math.pow(2, z));
+    const lat2tile = (lat, z) => {
+      const rad = (lat * Math.PI) / 180;
+      return Math.floor(((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * Math.pow(2, z));
+    };
+
+    const btnSaveZone = document.getElementById('btnSaveZone');
+    btnSaveZone.onclick = async () => {
+      if (!('caches' in window)) {
+        showBanner('Cache hors-ligne disponible uniquement en HTTPS.');
+        return;
+      }
+
+      const bounds = map.getBounds();
+      const baseZ = Math.min(12, Math.max(2, Math.round(map.getZoom())));
+      const zooms = [...new Set([Math.max(2, baseZ - 1), baseZ, Math.min(12, baseZ + 1)])];
+      const urls = [];
+      const MAX_TILES = 120;
+
+      for (const z of zooms) {
+        const maxIdx = Math.pow(2, z) - 1;
+        const x1 = Math.max(0, Math.min(maxIdx, lng2tile(bounds.getWest(), z)));
+        const x2 = Math.max(0, Math.min(maxIdx, lng2tile(bounds.getEast(), z)));
+        const y1 = Math.max(0, Math.min(maxIdx, lat2tile(bounds.getNorth(), z)));
+        const y2 = Math.max(0, Math.min(maxIdx, lat2tile(bounds.getSouth(), z)));
+
+        for (let x = x1; x <= x2; x++) {
+          for (let y = y1; y <= y2; y++) {
+            if (urls.length < MAX_TILES) {
+              urls.push(SATELLITE_TEMPLATE.replace('{z}', z).replace('{y}', y).replace('{x}', x));
             }
-        });
-
-        // 2. Marqueurs de dangers partagés en P2P + persistants hors-ligne (syncState)
-        function renderDangers(list) {
-            dangerMarkers.forEach((m) => m.remove());
-            dangerMarkers = (list || []).map((d) =>
-                new maplibregl.Marker({ color: '#ef4444' })
-                    .setLngLat([d.lng, d.lat])
-                    .setPopup(new maplibregl.Popup().setText(`⚠️ ${d.label} (par ${d.author})`))
-                    .addTo(map)
-            );
+          }
         }
+      }
 
-        const dangersStore = syncState('map_dangers', [], renderDangers);
+      btnSaveZone.disabled = true;
+      let done = 0;
+      const cache = await caches.open(TILE_CACHE);
 
-        const btnDanger = document.getElementById('btnDanger');
-        btnDanger.onclick = () => {
-            placingDanger = !placingDanger;
-            btnDanger.textContent = placingDanger ? '👆 Clique sur la carte...' : '⚠️ Poser un danger';
-            map.getCanvas().style.cursor = placingDanger ? 'crosshair' : '';
-        };
+      await Promise.all(
+        urls.map(async (u) => {
+          try {
+            const existing = await cache.match(u);
+            if (!existing) await cache.add(u);
+          } catch {}
+          done++;
+          btnSaveZone.textContent = `🗺️ ${done}/${urls.length}`;
+        })
+      );
 
-        map.on('click', (e) => {
-            if (!placingDanger) return;
-            placingDanger = false;
-            btnDanger.textContent = '⚠️ Poser un danger';
-            map.getCanvas().style.cursor = '';
+      btnSaveZone.disabled = false;
+      btnSaveZone.textContent = `🗺️ Zone sauvée (${done}) ✓`;
+      setTimeout(() => (btnSaveZone.textContent = '🗺️ Sauver zone'), 4000);
+    };
 
-            const label = prompt('Type de danger (ex: Température critique, Serpent, Orage) :', 'Danger zone');
-            if (!label) return;
+    // --- 8. Température du sol + barre latérale & guides (Instruction_carte.txt) ---
+    let groundTemp = 42;
+    const tempVal = document.getElementById('tempVal');
+    const sideTemp = document.getElementById('sideTemp');
+    const tempPill = document.getElementById('tempPill');
 
-            const current = dangersStore.get() || [];
-            dangersStore.set([
-                ...current,
-                { id: Date.now(), lng: e.lngLat.lng, lat: e.lngLat.lat, label, author: myName }
-            ]);
-        });
+    function updateTemp(next) {
+      groundTemp = Math.max(-5, Math.min(80, next));
+      tempVal.textContent = groundTemp;
+      sideTemp.textContent = groundTemp;
+      const hot = groundTemp >= 45;
+      tempPill.classList.toggle('hot', hot);
+      if (hot) {
+        showBanner(`🔥 Risque thermique critique : sol à ${groundTemp}°C ! Mettez-vous à l'ombre.`, 6000);
+      }
+    }
 
-        // 3. Alertes instantanées en P2P (SOS / risque critique)
-        const alertBanner = document.getElementById('alertBanner');
-        function showBanner(text) {
-            alertBanner.textContent = text;
-            alertBanner.style.display = 'block';
-            setTimeout(() => (alertBanner.style.display = 'none'), 8000);
-        }
+    document.getElementById('tempPlus').onclick = () => updateTemp(groundTemp + 3);
+    document.getElementById('tempMinus').onclick = () => updateTemp(groundTemp - 3);
 
-        onEvent('alerte', ({ author, msg }) => showBanner(`🚨 ${author} : ${msg}`));
+    const sidebar = document.getElementById('sidebar');
+    document.getElementById('btnSidebar').onclick = () => sidebar.classList.toggle('open');
 
-        document.getElementById('btnSos').onclick = () => {
-            const coords = myPos ? `(${myPos[1].toFixed(4)}, ${myPos[0].toFixed(4)})` : '(GPS inconnu)';
-            const msg = `Alerte SOS ${coords}`;
-            sendEvent('alerte', { author: myName, msg });
-            showBanner(`🚨 Envoyé : ${msg}`);
-        };
-    </script>
+    const tabs = document.querySelectorAll('.tab');
+    function openTab(name) {
+      tabs.forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
+      document.getElementById('tab-env').style.display = name === 'env' ? 'block' : 'none';
+      document.getElementById('tab-dangers').style.display = name === 'dangers' ? 'block' : 'none';
+      document.getElementById('tab-guide').style.display = name === 'guide' ? 'block' : 'none';
+    }
+    tabs.forEach((t) => (t.onclick = () => openTab(t.dataset.tab)));
+
+    const GUIDES = {
+      chaleur: '<b>🔥 Guide Chaleur extrême</b><br>Au-delà de 45 °C au sol, ne restez pas immobile en plein soleil. Isolez vos chaussures/pieds du sable, buvez 0,5 L par heure par petites gorgées et signalez votre position aux pairs.',
+      humidite: '<b>💧 Guide Hygrométrie faible</b><br>Dans le désert du Namib, la sueur s\'évapore instantanément. Ne vous fiez pas à la sensation de soif : rationnez l\'eau, couvrez la peau et évitez les efforts entre 11h et 16h.',
+      vent: '<b>💨 Guide Vent & Tempête de sable</b><br>Protégez yeux et voies respiratoires (lunettes + tissu humide), abritez-vous dos au vent derrière un relief stable et posez un marqueur danger P2P pour prévenir l\'équipe.',
+      soleil: '<b>☀️ Guide Exposition solaire</b><br>Couvre-chef couvrant la nuque, vêtements longs clairs et lunettes UV400. Utilisez le mode hors-ligne pour consulter la carte à l\'abri avant de repartir.',
+      faune: '<b>🐍 Guide Faune dangereuse</b><br>Ne mettez jamais les mains sous les pierres ou dans les crevasses. En cas de morsure de serpent, restez calme, immobilisez le membre et déclenchez immédiatement le bouton <b>🚨 SOS</b>.'
+    };
+
+    document.querySelectorAll('.env-card').forEach((card) => {
+      card.onclick = () => {
+        document.getElementById('guideContent').innerHTML = GUIDES[card.dataset.guide] || '';
+        openTab('guide');
+      };
+    });
+  </script>
 </body>
-
 </html>

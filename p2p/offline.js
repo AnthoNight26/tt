@@ -1,4 +1,4 @@
-const CACHE_NAME = 'namib-p2p-cache-v6';
+const CACHE_NAME = 'namib-p2p-cache-v7';
 const ROOT = new URL('../', import.meta.url);
 
 const ASSETS_TO_DOWNLOAD = [

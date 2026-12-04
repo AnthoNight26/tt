@@ -1,4 +1,4 @@
-// p2p.js — Couche réseau P2P sans serveur (WebRTC via PeerJS)
+// p2p.js — Couche réseau P2P sans serveur (WebRTC via PeerJS + heartbeat + reconnexion auto)
 import * as PeerMod from 'https://esm.sh/peerjs@1.5.4';
 const Peer = PeerMod.Peer || PeerMod.default;
 
@@ -13,16 +13,21 @@ const PEER_CONFIG = {
   }
 };
 
+const HEARTBEAT_MS = 2500;
+const TIMEOUT_MS = 7000;
+
 let peer = null;
 let currentRoomId = null;
 let isHost = false;
 let sessionSeq = 0;
+let reconnectTimer = null;
+let heartbeatStarted = false;
+let roomPeers = [];
 
-const connections = new Map();    // peerId -> DataConnection
+const connections = new Map();    // peerId -> { conn, lastSeen, drop }
 const peerListeners = new Set();
 const eventListeners = new Map(); // type -> Set<fn>
 const stores = new Map();         // key -> { data, updatedAt, listeners: Set<fn> }
-let roomPeers = [];
 
 const storageKey = (key) => `p2p_${currentRoomId}_${key}`;
 
@@ -58,9 +63,9 @@ function notifyPeers() {
 }
 
 function broadcast(msg, excludePeerId = null) {
-  for (const [id, conn] of connections.entries()) {
-    if (id !== excludePeerId && conn.open) {
-      conn.send(msg);
+  for (const [id, entry] of connections.entries()) {
+    if (id !== excludePeerId && entry.conn.open) {
+      try { entry.conn.send(msg); } catch {}
     }
   }
 }
@@ -69,13 +74,62 @@ function pushAllStates(conn) {
   if (!conn || !conn.open) return;
   for (const [key, store] of stores.entries()) {
     if (store.updatedAt > 0) {
-      conn.send({ kind: 'state', key, data: store.data, updatedAt: store.updatedAt });
+      try {
+        conn.send({ kind: 'state', key, data: store.data, updatedAt: store.updatedAt });
+      } catch {}
     }
   }
 }
 
+function scheduleReconnect(seq, delay = 3000) {
+  if (seq !== sessionSeq || !navigator.onLine || !currentRoomId) return;
+  clearTimeout(reconnectTimer);
+  reconnectTimer = setTimeout(() => {
+    if (seq === sessionSeq && navigator.onLine && currentRoomId) {
+      initP2P(currentRoomId);
+    }
+  }, delay);
+}
+
+function startHeartbeatLoop() {
+  if (heartbeatStarted) return;
+  heartbeatStarted = true;
+  setInterval(() => {
+    const now = Date.now();
+    for (const entry of [...connections.values()]) {
+      if (now - entry.lastSeen > TIMEOUT_MS) {
+        entry.drop();
+      } else if (entry.conn.open) {
+        try { entry.conn.send({ kind: 'ping' }); } catch {}
+      }
+    }
+  }, HEARTBEAT_MS);
+}
+
 function handleMessage(msg, fromPeerId) {
   if (!msg || typeof msg !== 'object') return;
+  const entry = connections.get(fromPeerId);
+  if (entry) entry.lastSeen = Date.now();
+
+  if (msg.kind === 'ping') {
+    if (entry?.conn.open) {
+      try { entry.conn.send({ kind: 'pong' }); } catch {}
+    }
+    return;
+  }
+
+  if (msg.kind === 'pong') return;
+
+  if (msg.kind === 'bye') {
+    if (entry) entry.drop();
+    return;
+  }
+
+  if (msg.kind === 'peers' && Array.isArray(msg.peers)) {
+    roomPeers = msg.peers;
+    notifyPeers();
+    return;
+  }
 
   if (msg.kind === 'state') {
     const { key, data, updatedAt } = msg;
@@ -91,6 +145,7 @@ function handleMessage(msg, fromPeerId) {
       store.listeners.forEach((fn) => fn(data, { fromRemote: true }));
     }
     if (isHost) broadcast(msg, fromPeerId);
+    return;
   }
 
   if (msg.kind === 'evt') {
@@ -98,18 +153,38 @@ function handleMessage(msg, fromPeerId) {
     if (cbs) cbs.forEach((fn) => fn(msg.payload, fromPeerId));
     if (isHost) broadcast(msg, fromPeerId);
   }
-
-  if (msg.kind === 'peers' && Array.isArray(msg.peers)) {
-    roomPeers = msg.peers;
-    notifyPeers();
-  }
 }
 
 function setupConnection(conn, seq) {
-  conn.on('open', () => {
+  let dropped = false;
+  let openTimer = null;
+
+  const drop = () => {
+    if (dropped) return;
+    dropped = true;
+    clearTimeout(openTimer);
+    try { conn.close(); } catch {}
     if (seq !== sessionSeq) return;
-    connections.set(conn.peer, conn);
-    console.log('[P2P] Connecté au pair :', conn.peer);
+
+    const existed = connections.delete(conn.peer);
+    if (!isHost) roomPeers = [];
+    if (existed) notifyPeers();
+
+    if (!isHost && navigator.onLine) {
+      scheduleReconnect(seq, 2000);
+    }
+  };
+
+  if (!isHost) {
+    openTimer = setTimeout(() => {
+      if (!conn.open && seq === sessionSeq) drop();
+    }, 6000);
+  }
+
+  conn.on('open', () => {
+    clearTimeout(openTimer);
+    if (seq !== sessionSeq || dropped) return;
+    connections.set(conn.peer, { conn, lastSeen: Date.now(), drop });
     notifyPeers();
     pushAllStates(conn);
   });
@@ -119,41 +194,24 @@ function setupConnection(conn, seq) {
     handleMessage(msg, conn.peer);
   });
 
-  // Dans setupConnection(conn, seq) — remplace les 3 premières lignes par :
   conn.on('iceStateChanged', (state) => {
-    console.log('[P2P ICE]', state);
+    if (state === 'failed' || state === 'closed') drop();
   });
 
-  const onDrop = () => {
-    if (seq !== sessionSeq) return;
-    connections.delete(conn.peer);
-    if (!isHost) roomPeers = [];
-    notifyPeers();
-    if (!isHost && navigator.onLine) {
-      setTimeout(() => {
-        if (seq === sessionSeq) initP2P(currentRoomId);
-      }, 2000);
-    }
-  };
-
-  conn.on('close', onDrop);
-  conn.on('error', (err) => {
-    console.warn('[P2P] Erreur connexion :', err);
-    onDrop();
-  });
+  conn.on('close', drop);
+  conn.on('error', drop);
 }
 
-// Remplace toute la fonction startPeer par :
 function startPeer(hostId, asHost, seq) {
+  if (!navigator.onLine) return;
+
   const p = asHost ? new Peer(hostId, PEER_CONFIG) : new Peer(undefined, PEER_CONFIG);
   peer = p;
   isHost = asHost;
 
-  p.on('open', (id) => {
+  p.on('open', () => {
     if (seq !== sessionSeq) return;
-    console.log(`[P2P] Prêt (${asHost ? 'HÔTE' : 'CLIENT'}) — ID: ${id}`);
     if (!asHost) {
-      console.log('[P2P] Connexion vers hôte :', hostId);
       const conn = p.connect(hostId, { reliable: true, serialization: 'json' });
       setupConnection(conn, seq);
     }
@@ -161,26 +219,37 @@ function startPeer(hostId, asHost, seq) {
 
   p.on('connection', (conn) => {
     if (seq !== sessionSeq) return;
-    console.log('[P2P] Connexion entrante de :', conn.peer);
     setupConnection(conn, seq);
+  });
+
+  p.on('disconnected', () => {
+    if (seq !== sessionSeq || !navigator.onLine) return;
+    scheduleReconnect(seq, 3000);
   });
 
   p.on('error', (err) => {
     if (seq !== sessionSeq) return;
     if (asHost && err.type === 'unavailable-id') {
-      p.destroy();
+      try { p.destroy(); } catch {}
       startPeer(hostId, false, seq);
       return;
     }
-    if (!asHost && err.type === 'peer-unavailable') {
-      console.warn('[P2P] Hôte introuvable :', hostId);
-      setTimeout(() => {
-        if (seq === sessionSeq) initP2P(currentRoomId);
-      }, 2000);
-      return;
-    }
-    console.warn('[P2P] Erreur PeerJS :', err.type, err);
+    scheduleReconnect(seq, 3000);
   });
+}
+
+function teardownCurrent() {
+  clearTimeout(reconnectTimer);
+  for (const entry of connections.values()) {
+    try { entry.conn.close(); } catch {}
+  }
+  connections.clear();
+  roomPeers = [];
+  if (peer) {
+    try { peer.destroy(); } catch {}
+    peer = null;
+  }
+  notifyPeers();
 }
 
 export function initP2P(roomId) {
@@ -189,35 +258,44 @@ export function initP2P(roomId) {
   const safeRoom = cleanId.replace(/[^a-zA-Z0-9_-]/g, '-');
   const hostId = `ndi2018-namib-${safeRoom}`;
 
+  startHeartbeatLoop();
   sessionSeq++;
   const seq = sessionSeq;
 
-  if (peer) {
-    try { peer.destroy(); } catch {}
-    peer = null;
-  }
-  connections.clear();
-  roomPeers = [];
-  notifyPeers();
-
+  teardownCurrent();
   currentRoomId = cleanId;
   startPeer(hostId, true, seq);
 
   window.ononline = () => {
-    setTimeout(() => initP2P(currentRoomId), 1500);
+    scheduleReconnect(sessionSeq, 1500);
   };
 
-  window.onbeforeunload = () => {
+  window.onoffline = () => {
+    sessionSeq++;
+    teardownCurrent();
+  };
+
+  document.onvisibilitychange = () => {
+    if (!document.hidden && navigator.onLine && currentRoomId) {
+      if (!peer || peer.destroyed || peer.disconnected || (!isHost && connections.size === 0)) {
+        scheduleReconnect(sessionSeq, 1000);
+      }
+    }
+  };
+
+  const onExit = () => {
+    broadcast({ kind: 'bye' });
     try { peer?.destroy(); } catch {}
   };
+  window.onpagehide = onExit;
+  window.onbeforeunload = onExit;
 
   return {
     roomId: cleanId,
     leave: () => {
       sessionSeq++;
-      if (peer) peer.destroy();
-      connections.clear();
-      notifyPeers();
+      broadcast({ kind: 'bye' });
+      teardownCurrent();
     },
     getShareUrl: () => {
       const url = new URL(window.location.href);

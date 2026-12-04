@@ -22,6 +22,7 @@ const connections = new Map();    // peerId -> DataConnection
 const peerListeners = new Set();
 const eventListeners = new Map(); // type -> Set<fn>
 const stores = new Map();         // key -> { data, updatedAt, listeners: Set<fn> }
+let roomPeers = [];
 
 const storageKey = (key) => `p2p_${currentRoomId}_${key}`;
 
@@ -40,9 +41,20 @@ function saveLocal(key, record) {
   } catch {}
 }
 
+function getPeerList() {
+  if (isHost) return [...connections.keys()];
+  if (connections.size === 0) return [];
+  return roomPeers.length
+    ? roomPeers.filter((id) => id !== peer?.id)
+    : [...connections.keys()];
+}
+
 function notifyPeers() {
-  const list = [...connections.keys()];
+  const list = getPeerList();
   peerListeners.forEach((fn) => fn(list));
+  if (isHost && peer?.id) {
+    broadcast({ kind: 'peers', peers: [peer.id, ...connections.keys()] });
+  }
 }
 
 function broadcast(msg, excludePeerId = null) {
@@ -86,6 +98,11 @@ function handleMessage(msg, fromPeerId) {
     if (cbs) cbs.forEach((fn) => fn(msg.payload, fromPeerId));
     if (isHost) broadcast(msg, fromPeerId);
   }
+
+  if (msg.kind === 'peers' && Array.isArray(msg.peers)) {
+    roomPeers = msg.peers;
+    notifyPeers();
+  }
 }
 
 function setupConnection(conn, seq) {
@@ -110,6 +127,7 @@ function setupConnection(conn, seq) {
   const onDrop = () => {
     if (seq !== sessionSeq) return;
     connections.delete(conn.peer);
+    if (!isHost) roomPeers = [];
     notifyPeers();
     if (!isHost && navigator.onLine) {
       setTimeout(() => {
@@ -179,6 +197,7 @@ export function initP2P(roomId) {
     peer = null;
   }
   connections.clear();
+  roomPeers = [];
   notifyPeers();
 
   currentRoomId = cleanId;
@@ -253,6 +272,6 @@ export function onEvent(type, callback) {
 
 export function onPeersChange(callback) {
   peerListeners.add(callback);
-  callback([...connections.keys()]);
+  callback(getPeerList());
   return () => peerListeners.delete(callback);
 }

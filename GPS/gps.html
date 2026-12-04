@@ -43,8 +43,8 @@
     }
     </script>
     <script type="module">
-        import { initP2P, syncState, sendEvent, onEvent, onPeersChange } from './p2p.js';
-        import { mountP2PWidget } from './p2p-widget.js';
+        import { initP2P, syncState, sendEvent, onEvent, onPeersChange } from '../p2p/p2p.js';
+        import { mountP2PWidget } from '../p2p/p2p-widget.js';
         import * as maplibregl from 'https://unpkg.com/maplibre-gl@^6.20.0/dist/maplibre-gl.mjs';
         import { StyleControl } from "https://unpkg.com/@maptoolkit/maplibre-style-control@^1.1.0/dist/maplibre-style-control.js";
 
@@ -133,7 +133,7 @@
 
         // --- Intégration P2P & Hors-ligne ---
         if ('serviceWorker' in navigator) {
-            navigator.serviceWorker.register('./sw.js');
+            navigator.serviceWorker.register('../sw.js');
         }
 
         const session = initP2P();

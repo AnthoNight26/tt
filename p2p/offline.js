@@ -1,18 +1,18 @@
-// offline.js — Pré-télécharge le site sur le téléphone pour l'usage hors-ligne
 const CACHE_NAME = 'namib-p2p-cache-v6';
+const ROOT = new URL('../', import.meta.url);
 
-// Mets ici la liste des fichiers du site de tes potes dès que tu as leurs noms
 const ASSETS_TO_DOWNLOAD = [
   './',
   './index.html',
-  './gps.html',
+  './GPS/gps.html',
   './style.css',
   './styles.css',
   './img.png',
-  './p2p.js',
-  './p2p-widget.js',
-  './offline.js'
-];
+  './p2p/p2p.js',
+  './p2p/p2p-widget.js',
+  './p2p/offline.js',
+  './p2p/debug-p2p.html'
+].map((path) => new URL(path, ROOT).href);
 
 export async function downloadForOffline(extraUrls = []) {
   if (!('caches' in window)) {

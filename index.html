@@ -25,7 +25,7 @@
             <p>Pas de compte<a href="#">Inscription</a></p>
         </div>
     </section>
-    
+
     <script>
         if ('serviceWorker' in navigator) {
             navigator.serviceWorker.register('./sw.js');
@@ -43,7 +43,7 @@
             localStorage.setItem('namib_user', pseudo);
             // Conserve le paramètre ?room=... s'il est dans l'URL
             const room = new URLSearchParams(window.location.search).get('room');
-            const target = room ? `./gps.html?room=${encodeURIComponent(room)}` : './gps.html';
+            const target = room ? `./GPS/gps.html?room=${encodeURIComponent(room)}` : './GPS/gps.html';
             window.location.href = target;
         }
 
